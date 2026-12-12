@@ -1,27 +1,26 @@
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 
-// 2.5D Walkable area & physics
-export const WALKABLE_Y_MIN = 440;
-export const WALKABLE_Y_MAX = 660;
+// 2.5D Walkable area aligned precisely to the dirt trail in bg_forest.png
+export const WALKABLE_Y_MIN = 595;
+export const WALKABLE_Y_MAX = 700;
 export const WORLD_WIDTH = 4400;
 
 export const JUMP_VELOCITY_Z = 580; // px/s
 export const GRAVITY_Z = 1400; // px/s^2
 export const JUGGLE_VELOCITY_Z = 260; // px/s
 export const LAUNCH_TARGET_Z = 220; // Skill 2 peak height
-// v = sqrt(2 * g * h) -> sqrt(2 * 1400 * 220) ≈ 784.85 px/s
 export const LAUNCH_VELOCITY_Z = Math.sqrt(2 * GRAVITY_Z * LAUNCH_TARGET_Z);
 
 // Player stats
-export const PLAYER_SPEED_X = 260;
-export const PLAYER_SPEED_Y = 180;
+export const PLAYER_SPEED_X = 270;
+export const PLAYER_SPEED_Y = 175;
 export const PLAYER_MAX_HP = 1000;
 export const PLAYER_MAX_CHAKRA = 100;
 export const CHAKRA_GAIN_PER_HIT = 12;
 
 // Combat & Game Feel
-export const DEPTH_HIT_TOLERANCE = 28; // |attacker.y - target.y| <= 28px
+export const DEPTH_HIT_TOLERANCE = 32;
 export const HITSTOP_NORMAL_MS = 45;
 export const HITSTOP_SKILL_MS = 90;
 export const HITSTOP_ULTIMATE_MS = 150;
@@ -80,30 +79,37 @@ export const SKILLS: Record<SkillConfig['id'], SkillConfig> = {
   },
 };
 
-// Reserved Asset Keys (for future drop-in replacement with generated spritesheets)
+// Real Transparent Sprite & Background Asset Keys + Procedural VFX Keys
 export const ASSET_KEYS = {
-  BG_FOREST_FAR: 'bg_forest_far',
-  BG_FOREST_MID: 'bg_forest_mid',
-  BG_FOREST_GROUND: 'bg_forest_ground',
-  PLAYER_SHEET: 'player_sheet',
-  ENEMY_GENIN_SHEET: 'enemy_genin_sheet',
-  ENEMY_ARCHER_SHEET: 'enemy_archer_sheet',
-  ENEMY_SAMURAI_SHEET: 'enemy_samurai_sheet',
-  BOSS_JONIN_SHEET: 'boss_jonin_sheet',
+  BG_FOREST: 'bg_forest',
+  PLAYER_IDLE: 'player_idle',
+  PLAYER_RUN: 'player_run',
+  PLAYER_ATTACK: 'player_attack',
+  PLAYER_JUMP: 'player_jump',
+  ENEMY_IDLE: 'enemy_idle',
+  ENEMY_RUN: 'enemy_run',
+  ENEMY_ATTACK: 'enemy_attack',
+  ENEMY_JUMP: 'enemy_jump',
+  BOSS_IDLE: 'boss_idle',
+  BOSS_RUN: 'boss_run',
+  BOSS_ATTACK: 'boss_attack',
+  BOSS_JUMP: 'boss_jump',
+  // Procedural VFX keys
   SHADOW: 'actor_shadow',
   SHURIKEN: 'proj_shuriken',
   WIND_ORB: 'proj_wind_orb',
   WATER_WAVE: 'proj_water_wave',
-  LIGHTNING_BOLT: 'fx_lightning',
+  SLASH_BLUE: 'fx_slash_blue',
+  SLASH_GOLD: 'fx_slash_gold',
   SPARK: 'fx_spark',
 } as const;
 
-// Stage 1 Wave definitions
+// Stage 1 Wave definitions (Y coordinates aligned to forest dirt trail 595..700)
 export type EnemyType = 'genin' | 'archer' | 'samurai' | 'boss';
 
 export interface WaveSpawn {
   type: EnemyType;
-  xOffset: number; // offset from zoneMinX
+  xOffset: number;
   y: number;
 }
 
@@ -125,9 +131,9 @@ export const STAGE_1_WAVES: WaveZone[] = [
     lockMinX: 0,
     lockMaxX: 1280,
     spawns: [
-      { type: 'genin', xOffset: 880, y: 490 },
-      { type: 'genin', xOffset: 1020, y: 560 },
-      { type: 'genin', xOffset: 1140, y: 620 },
+      { type: 'genin', xOffset: 880, y: 620 },
+      { type: 'genin', xOffset: 1020, y: 655 },
+      { type: 'genin', xOffset: 1140, y: 685 },
     ],
   },
   {
@@ -137,11 +143,11 @@ export const STAGE_1_WAVES: WaveZone[] = [
     lockMinX: 1100,
     lockMaxX: 2380,
     spawns: [
-      { type: 'genin', xOffset: 820, y: 480 },
-      { type: 'genin', xOffset: 940, y: 560 },
-      { type: 'genin', xOffset: 860, y: 630 },
-      { type: 'archer', xOffset: 1120, y: 495 },
-      { type: 'archer', xOffset: 1160, y: 615 },
+      { type: 'genin', xOffset: 820, y: 615 },
+      { type: 'genin', xOffset: 940, y: 650 },
+      { type: 'genin', xOffset: 860, y: 685 },
+      { type: 'archer', xOffset: 1120, y: 622 },
+      { type: 'archer', xOffset: 1160, y: 678 },
     ],
   },
   {
@@ -151,11 +157,11 @@ export const STAGE_1_WAVES: WaveZone[] = [
     lockMinX: 2100,
     lockMaxX: 3380,
     spawns: [
-      { type: 'genin', xOffset: 780, y: 470 },
-      { type: 'genin', xOffset: 880, y: 530 },
-      { type: 'genin', xOffset: 840, y: 625 },
-      { type: 'genin', xOffset: 1020, y: 590 },
-      { type: 'samurai', xOffset: 1100, y: 550 },
+      { type: 'genin', xOffset: 780, y: 612 },
+      { type: 'genin', xOffset: 880, y: 642 },
+      { type: 'genin', xOffset: 840, y: 686 },
+      { type: 'genin', xOffset: 1020, y: 668 },
+      { type: 'samurai', xOffset: 1100, y: 650 },
     ],
   },
   {
@@ -165,6 +171,6 @@ export const STAGE_1_WAVES: WaveZone[] = [
     lockMinX: 3120,
     lockMaxX: 4400,
     isBoss: true,
-    spawns: [{ type: 'boss', xOffset: 980, y: 550 }],
+    spawns: [{ type: 'boss', xOffset: 980, y: 650 }],
   },
 ];

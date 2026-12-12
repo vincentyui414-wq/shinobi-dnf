@@ -13,9 +13,8 @@ import { TouchControls } from '../ui/TouchControls';
 import { GameHUD } from '../ui/GameHUD';
 
 export class Stage1Scene extends Phaser.Scene {
-  private bgFar!: Phaser.GameObjects.TileSprite;
-  private bgMid!: Phaser.GameObjects.TileSprite;
-  private bgGround!: Phaser.GameObjects.TileSprite;
+  private bgForest!: Phaser.GameObjects.TileSprite;
+  private bgMistOverlay!: Phaser.GameObjects.TileSprite;
 
   private hitboxSystem!: HitboxSystem;
   private player!: Player;
@@ -25,14 +24,12 @@ export class Stage1Scene extends Phaser.Scene {
   private touchControls!: TouchControls;
   private hud!: GameHUD;
 
-  // Wave & Camera Room-Lock progression
   private currentWaveIndex = -1;
   private waveCleared = true;
   private arenaMinX = 40;
   private arenaMaxX = WORLD_WIDTH - 40;
   private gameEnded = false;
 
-  // Desktop keyboard fallback controls
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private keys!: {
     w: Phaser.Input.Keyboard.Key;
@@ -61,24 +58,23 @@ export class Stage1Scene extends Phaser.Scene {
     this.arenaMinX = 40;
     this.arenaMaxX = WORLD_WIDTH - 40;
 
-    // 1. Parallax Background Layers (reserved PRD keys)
-    this.bgFar = this.add
-      .tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, ASSET_KEYS.BG_FOREST_FAR)
+    // 1. Real Misty Forest Scrolling Background (bg_forest.png 2048x1152 scaled to 1280x720)
+    this.bgForest = this.add
+      .tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, ASSET_KEYS.BG_FOREST)
       .setOrigin(0, 0)
-      .setScrollFactor(0)
-      .setDepth(-300);
-
-    this.bgMid = this.add
-      .tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, ASSET_KEYS.BG_FOREST_MID)
-      .setOrigin(0, 0)
+      .setTileScale(GAME_WIDTH / 2048, GAME_HEIGHT / 1152)
       .setScrollFactor(0)
       .setDepth(-200);
 
-    this.bgGround = this.add
-      .tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, ASSET_KEYS.BG_FOREST_GROUND)
+    // Subtle secondary parallax depth mist layer drifting faster across the lower forest
+    this.bgMistOverlay = this.add
+      .tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, ASSET_KEYS.BG_FOREST)
       .setOrigin(0, 0)
+      .setTileScale(GAME_WIDTH / 2048, GAME_HEIGHT / 1152)
+      .setAlpha(0.12)
+      .setBlendMode(Phaser.BlendModes.SCREEN)
       .setScrollFactor(0)
-      .setDepth(-100);
+      .setDepth(-150);
 
     // 2. Camera bounds
     this.cameras.main.setBounds(0, 0, WORLD_WIDTH, GAME_HEIGHT);
@@ -96,8 +92,8 @@ export class Stage1Scene extends Phaser.Scene {
       },
     });
 
-    // 4. Spawn Player
-    this.player = new Player(this, 220, 550, this.hitboxSystem);
+    // 4. Spawn Player on the forest dirt path (y = 650)
+    this.player = new Player(this, 220, 650, this.hitboxSystem);
     this.player.setArenaBounds(this.arenaMinX, this.arenaMaxX);
 
     // 5. HUD & Multi-Touch Controls
@@ -111,7 +107,7 @@ export class Stage1Scene extends Phaser.Scene {
       onUltimate: () => this.player.requestUltimate(this.enemies),
     });
 
-    // 6. Keyboard controls for convenient desktop testing
+    // 6. Keyboard controls for desktop testing
     if (this.input.keyboard) {
       this.cursors = this.input.keyboard.createCursorKeys();
       this.keys = {
@@ -129,17 +125,13 @@ export class Stage1Scene extends Phaser.Scene {
       };
     }
 
-    // Trigger Wave 1 immediately so action starts right away
     this.startNextWave();
   }
 
   update(_time: number, delta: number): void {
-    // Clamp delta to avoid huge physics jumps after tab switches
     const dtMs = Math.min(delta, 50);
-
     if (this.gameEnded) return;
 
-    // Gather movement input (Touch Virtual Joystick + Keyboard fallback)
     let moveX = this.touchControls.dirX;
     let moveY = this.touchControls.dirY;
 
@@ -159,10 +151,8 @@ export class Stage1Scene extends Phaser.Scene {
       if (Phaser.Input.Keyboard.JustDown(this.keys.p)) this.player.requestUltimate(this.enemies);
     }
 
-    // Update Player
     this.player.updatePlayer(dtMs, moveX, moveY, this.enemies);
 
-    // Update Enemies
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (!e.alive) {
@@ -172,14 +162,10 @@ export class Stage1Scene extends Phaser.Scene {
       e.updateAI(dtMs, this.player);
     }
 
-    // Update Projectiles
     this.hitboxSystem.updateProjectiles(dtMs, this.player, this.enemies);
-
-    // Wave Progression & Camera Room-Lock
     this.updateWaveProgression();
     this.updateCameraAndParallax();
 
-    // Update UI
     this.touchControls.updateFromPlayer(this.player);
     this.hud.update(dtMs, this.player, this.activeBoss);
   }
@@ -189,12 +175,10 @@ export class Stage1Scene extends Phaser.Scene {
       this.waveCleared = true;
 
       if (this.currentWaveIndex >= STAGE_1_WAVES.length - 1) {
-        // Boss defeated — Stage 1 Complete!
         this.showEndOverlay(true);
         return;
       }
 
-      // Unlock camera to advance right & show "GO ➔"
       const nextWave = STAGE_1_WAVES[this.currentWaveIndex + 1];
       this.arenaMaxX = nextWave.lockMaxX - 40;
       this.player.setArenaBounds(this.arenaMinX, this.arenaMaxX);
@@ -202,7 +186,6 @@ export class Stage1Scene extends Phaser.Scene {
       this.hud.setWaveTitle('波次清除！向右前進 ➔');
     }
 
-    // Check if player walked into the next wave's trigger X
     if (this.waveCleared && this.currentWaveIndex < STAGE_1_WAVES.length - 1) {
       const nextWave = STAGE_1_WAVES[this.currentWaveIndex + 1];
       if (this.player.posX >= nextWave.triggerX) {
@@ -218,12 +201,10 @@ export class Stage1Scene extends Phaser.Scene {
     this.hud.setGoArrowVisible(false);
     this.hud.setWaveTitle(wave.title);
 
-    // Lock room arena bounds
     this.arenaMinX = wave.lockMinX + 40;
     this.arenaMaxX = wave.lockMaxX - 40;
     this.player.setArenaBounds(this.arenaMinX, this.arenaMaxX);
 
-    // Spawn enemies for this wave
     for (const sp of wave.spawns) {
       const spawnX = Phaser.Math.Clamp(wave.lockMinX + sp.xOffset, this.arenaMinX + 40, this.arenaMaxX - 40);
       const enemy = new Enemy(this, spawnX, sp.y, sp.type, this.hitboxSystem);
@@ -234,11 +215,10 @@ export class Stage1Scene extends Phaser.Scene {
       }
     }
 
-    // Wave announcement toast
     const toast = this.add
-      .text(GAME_WIDTH / 2, 200, wave.title, {
+      .text(GAME_WIDTH / 2, 210, wave.title, {
         fontFamily: 'Noto Sans TC, sans-serif',
-        fontSize: wave.isBoss ? '38px' : '30px',
+        fontSize: wave.isBoss ? '40px' : '32px',
         fontStyle: 'bold',
         color: wave.isBoss ? '#f43f5e' : '#fbbf24',
         stroke: '#090d16',
@@ -250,7 +230,7 @@ export class Stage1Scene extends Phaser.Scene {
 
     this.tweens.add({
       targets: toast,
-      y: 170,
+      y: 175,
       alpha: 0,
       delay: 1100,
       duration: 450,
@@ -264,18 +244,21 @@ export class Stage1Scene extends Phaser.Scene {
 
     let targetScrollX = this.player.posX - GAME_WIDTH * 0.38;
     if (!this.waveCleared) {
-      // Lock camera strictly to current wave arena
-      targetScrollX = Phaser.Math.Clamp(targetScrollX, wave.lockMinX, Math.max(wave.lockMinX, wave.lockMaxX - GAME_WIDTH));
+      targetScrollX = Phaser.Math.Clamp(
+        targetScrollX,
+        wave.lockMinX,
+        Math.max(wave.lockMinX, wave.lockMaxX - GAME_WIDTH),
+      );
     } else {
       targetScrollX = Phaser.Math.Clamp(targetScrollX, wave.lockMinX, WORLD_WIDTH - GAME_WIDTH);
     }
 
     cam.scrollX = Phaser.Math.Linear(cam.scrollX, targetScrollX, 0.12);
 
-    // Update 3-layer parallax scrolling
-    this.bgFar.tilePositionX = cam.scrollX * 0.2;
-    this.bgMid.tilePositionX = cam.scrollX * 0.52;
-    this.bgGround.tilePositionX = cam.scrollX * 1.0;
+    // Parallax scrolling on real bg_forest.png
+    const scaleFactor = 2048 / GAME_WIDTH;
+    this.bgForest.tilePositionX = cam.scrollX * 0.72 * scaleFactor;
+    this.bgMistOverlay.tilePositionX = cam.scrollX * 1.12 * scaleFactor;
   }
 
   private showEndOverlay(victory: boolean): void {

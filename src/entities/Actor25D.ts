@@ -10,6 +10,15 @@ import {
 
 let nextActorId = 1;
 
+export type PoseName = 'idle' | 'run' | 'attack' | 'jump';
+
+export interface PoseTextures {
+  idle: string;
+  run: string;
+  attack: string;
+  jump: string;
+}
+
 export interface DamagePayload {
   damage: number;
   knockbackX: number;
@@ -19,13 +28,14 @@ export interface DamagePayload {
   breaksSuperArmor?: boolean;
   isSkill?: boolean;
   isUltimate?: boolean;
+  critChance?: number;
   attackerX: number;
 }
 
 /**
- * Base class for all 2.5D Z-axis entities (Player, Enemies, Boss).
- * Separates ground coordinates (posX, posY) from altitude (posZ)
- * and renders sprite at (posX, posY - posZ) with ground shadow at (posX, posY).
+ * Base class for all 2.5D Z-axis entities using real transparent PNG sprites.
+ * Supports multi-pose texture swapping (idle/run/attack/jump), automatic scale normalization,
+ * foot-center origin (0.5, 1), ground shadow scaling, and DNF hitstop/juggle physics.
  */
 export class Actor25D {
   readonly id: number = nextActorId++;
@@ -36,6 +46,12 @@ export class Actor25D {
   readonly hpBarBg?: Phaser.GameObjects.Rectangle;
   readonly hpBarFill?: Phaser.GameObjects.Rectangle;
   readonly statusTag?: Phaser.GameObjects.Text;
+
+  readonly poses: PoseTextures;
+  readonly defaultFacing: 1 | -1;
+  readonly targetDisplayHeight: number;
+  protected currentPose: PoseName = 'idle';
+  private runAnimPhase = 0;
 
   // 2.5D coordinates
   posX: number;
@@ -71,56 +87,66 @@ export class Actor25D {
     scene: Phaser.Scene,
     x: number,
     y: number,
-    textureKey: string,
+    poses: PoseTextures,
     opts: {
       label: string;
       maxHp: number;
+      displayHeight: number;
+      defaultFacing: 1 | -1;
       bodyWidth?: number;
       bodyHeight?: number;
       showOverheadHp?: boolean;
       labelColor?: string;
+      shadowScale?: number;
     },
   ) {
     this.scene = scene;
+    this.poses = poses;
+    this.defaultFacing = opts.defaultFacing;
+    this.targetDisplayHeight = opts.displayHeight;
+
     this.posX = x;
     this.posY = Phaser.Math.Clamp(y, WALKABLE_Y_MIN, WALKABLE_Y_MAX);
     this.maxHp = opts.maxHp;
     this.hp = opts.maxHp;
-    this.bodyWidth = opts.bodyWidth ?? 54;
-    this.bodyHeight = opts.bodyHeight ?? 88;
+    this.bodyWidth = opts.bodyWidth ?? 64;
+    this.bodyHeight = opts.bodyHeight ?? opts.displayHeight;
 
     this.shadow = scene.add.image(this.posX, this.posY, ASSET_KEYS.SHADOW);
     this.shadow.setOrigin(0.5, 0.5);
+    this.shadow.setData('baseScale', opts.shadowScale ?? 1);
 
-    this.sprite = scene.add.sprite(this.posX, this.posY, textureKey);
-    this.sprite.setOrigin(0.5, 1);
+    this.sprite = scene.add.sprite(this.posX, this.posY, poses.idle);
+    this.sprite.setOrigin(0.5, 1); // Foot center aligned precisely to (x, y)
+    this.applyPoseScale();
 
     this.nameTag = scene.add
-      .text(this.posX, this.posY - this.bodyHeight - 24, opts.label, {
+      .text(this.posX, this.posY - this.targetDisplayHeight - 16, opts.label, {
         fontFamily: 'Noto Sans TC, PingFang TC, sans-serif',
         fontSize: '13px',
         fontStyle: 'bold',
         color: opts.labelColor ?? '#f8fafc',
         stroke: '#090d16',
-        strokeThickness: 3,
+        strokeThickness: 4,
       })
       .setOrigin(0.5, 1);
 
     if (opts.showOverheadHp) {
       this.hpBarBg = scene.add
-        .rectangle(this.posX, this.posY - this.bodyHeight - 10, 62, 7, 0x0f172a, 0.9)
+        .rectangle(this.posX, this.posY - this.targetDisplayHeight - 6, 74, 8, 0x090d16, 0.9)
+        .setStrokeStyle(1, 0x475569, 0.9)
         .setOrigin(0.5, 0.5);
       this.hpBarFill = scene.add
-        .rectangle(this.posX - 30, this.posY - this.bodyHeight - 10, 60, 5, 0xef4444, 1)
+        .rectangle(this.posX - 36, this.posY - this.targetDisplayHeight - 6, 72, 6, 0xef4444, 1)
         .setOrigin(0, 0.5);
       this.statusTag = scene.add
-        .text(this.posX, this.posY - this.bodyHeight - 40, '', {
+        .text(this.posX, this.posY - this.targetDisplayHeight - 36, '', {
           fontFamily: 'Noto Sans TC, PingFang TC, sans-serif',
-          fontSize: '12px',
+          fontSize: '13px',
           fontStyle: 'bold',
           color: '#fbbf24',
           stroke: '#090d16',
-          strokeThickness: 3,
+          strokeThickness: 4,
         })
         .setOrigin(0.5, 1);
     }
@@ -130,6 +156,20 @@ export class Actor25D {
 
   get isAirborne(): boolean {
     return this.posZ > 0.5;
+  }
+
+  setPose(pose: PoseName): void {
+    if (this.currentPose === pose) return;
+    this.currentPose = pose;
+    this.sprite.setTexture(this.poses[pose]);
+    this.sprite.setOrigin(0.5, 1);
+    this.applyPoseScale();
+  }
+
+  protected applyPoseScale(): void {
+    const texH = this.sprite.frame?.realHeight || this.sprite.height || 800;
+    const scale = this.targetDisplayHeight / texH;
+    this.sprite.setScale(scale);
   }
 
   setArenaBounds(minX: number, maxX: number): void {
@@ -146,9 +186,6 @@ export class Actor25D {
     this.sprite.setTintFill(0xffffff);
   }
 
-  /**
-   * Core physics & timer tick. Returns false if currently frozen in hitstop.
-   */
   updatePhysics(deltaMs: number): boolean {
     if (!this.alive) return false;
 
@@ -170,8 +207,7 @@ export class Actor25D {
 
     if (this.hitstopMs > 0) {
       this.hitstopMs -= deltaMs;
-      // Micro jitter during hitstop for crisp impact feel
-      const jitter = this.hitstopMs > 0 ? (Math.random() - 0.5) * 4 : 0;
+      const jitter = this.hitstopMs > 0 ? (Math.random() - 0.5) * 5 : 0;
       this.sprite.setPosition(this.posX + jitter, this.posY - this.posZ);
       return false;
     }
@@ -189,15 +225,12 @@ export class Actor25D {
       }
     }
 
-    // Horizontal & depth movement
     this.posX += this.vx * dt;
     this.posY += this.vy * dt;
 
-    // Clamp to walkable Y range and active arena X bounds
     this.posY = Phaser.Math.Clamp(this.posY, WALKABLE_Y_MIN, WALKABLE_Y_MAX);
     this.posX = Phaser.Math.Clamp(this.posX, this.minBoundX, this.maxBoundX);
 
-    // Z-axis jump / juggle gravity
     if (this.posZ > 0 || this.vz !== 0) {
       this.posZ += this.vz * dt;
       this.vz -= GRAVITY_Z * dt;
@@ -209,9 +242,15 @@ export class Actor25D {
       }
     }
 
-    // Ground friction when in hitstun
     if (this.hitstunMs > 0 && !this.isAirborne) {
       this.vx *= Math.pow(0.08, dt);
+    }
+
+    // Subtle kinetic stride bob when running
+    if (this.currentPose === 'run' && !this.isAirborne) {
+      this.runAnimPhase += dt * 16;
+    } else {
+      this.runAnimPhase = 0;
     }
 
     this.syncVisuals();
@@ -223,19 +262,19 @@ export class Actor25D {
   }
 
   protected onTintCleared(): void {
-    // Subclasses can restore persistent aura tint (e.g. super armor or telegraph)
+    // Subclasses can restore persistent aura tint
   }
 
-  /**
-   * Apply incoming hit with DNF-style hitstun, juggle physics, and super armor check.
-   * Returns actual damage dealt (0 if invincible/dead).
-   */
-  applyDamage(payload: DamagePayload): { dealt: number; brokeArmor: boolean; killed: boolean } {
+  applyDamage(payload: DamagePayload): { dealt: number; isCrit: boolean; brokeArmor: boolean; killed: boolean } {
     if (!this.alive || this.invincibleMs > 0) {
-      return { dealt: 0, brokeArmor: false, killed: false };
+      return { dealt: 0, isCrit: false, brokeArmor: false, killed: false };
     }
 
-    const finalDamage = Math.max(1, Math.round(payload.damage * this.damageMultiplier));
+    const critChance = payload.critChance ?? (payload.isUltimate ? 0.8 : payload.isSkill ? 0.42 : 0.22);
+    const isCrit = this.damageMultiplier > 1 || Math.random() < critChance;
+    const critMult = isCrit ? 1.5 : 1.0;
+
+    const finalDamage = Math.max(1, Math.round(payload.damage * this.damageMultiplier * critMult));
     this.hp = Math.max(0, this.hp - finalDamage);
     this.triggerHitFlash(HIT_FLASH_MS);
 
@@ -252,7 +291,6 @@ export class Actor25D {
     const knockDir = this.posX >= payload.attackerX ? 1 : -1;
 
     if (!this.superArmor || brokeArmor) {
-      // Ground hitstun or airborne juggle
       this.hitstunMs = Math.max(this.hitstunMs, payload.hitstunMs ?? 320);
 
       if (payload.launchZ && payload.launchZ > 0) {
@@ -260,11 +298,9 @@ export class Actor25D {
         if (this.posZ < 4) this.posZ = 4;
         this.vx = knockDir * Math.max(payload.knockbackX * 2.5, 45);
       } else if (this.isAirborne) {
-        // DNF Juggle: keep airborne target lifted!
         this.vz = Math.max(this.vz, JUGGLE_VELOCITY_Z);
         this.vx = knockDir * Math.max(payload.knockbackX * 2, 40);
       } else {
-        // Immediate 15px ground knockback push
         this.posX = Phaser.Math.Clamp(
           this.posX + knockDir * payload.knockbackX,
           this.minBoundX,
@@ -282,7 +318,7 @@ export class Actor25D {
     }
 
     this.syncVisuals();
-    return { dealt: finalDamage, brokeArmor, killed };
+    return { dealt: finalDamage, isCrit, brokeArmor, killed };
   }
 
   protected onInterrupted(): void {
@@ -300,35 +336,37 @@ export class Actor25D {
   }
 
   syncVisuals(): void {
-    const screenY = this.posY - this.posZ;
+    const runBob = this.currentPose === 'run' && !this.isAirborne ? Math.abs(Math.sin(this.runAnimPhase)) * 6 : 0;
+    const screenY = this.posY - this.posZ - runBob;
+
     this.sprite.setPosition(this.posX, screenY);
-    this.sprite.setFlipX(this.facing === -1);
+    this.sprite.setFlipX(this.facing !== this.defaultFacing);
 
     // Depth sorting strictly by ground Y
     const depth = Math.round(this.posY);
     this.sprite.setDepth(depth);
     this.shadow.setDepth(depth - 1);
 
-    // Shadow fixed on ground (posX, posY), scales down & fades with Z altitude
+    const baseShadowScale = (this.shadow.getData('baseScale') as number) || 1;
     const altitudeFactor = Phaser.Math.Clamp(1 - this.posZ / 420, 0.35, 1);
     this.shadow.setPosition(this.posX, this.posY);
-    this.shadow.setScale(altitudeFactor, altitudeFactor);
-    this.shadow.setAlpha(0.55 * altitudeFactor);
+    this.shadow.setScale(baseShadowScale * altitudeFactor, baseShadowScale * altitudeFactor);
+    this.shadow.setAlpha(0.6 * altitudeFactor);
 
-    this.nameTag.setPosition(this.posX, screenY - this.bodyHeight - 16);
+    this.nameTag.setPosition(this.posX, screenY - this.targetDisplayHeight - 14);
     this.nameTag.setDepth(depth + 2);
 
     if (this.hpBarBg && this.hpBarFill) {
-      const barY = screenY - this.bodyHeight - 6;
+      const barY = screenY - this.targetDisplayHeight - 4;
       this.hpBarBg.setPosition(this.posX, barY).setDepth(depth + 2);
       this.hpBarFill
-        .setPosition(this.posX - 30, barY)
-        .setDisplaySize(60 * (this.hp / this.maxHp), 5)
+        .setPosition(this.posX - 36, barY)
+        .setDisplaySize(72 * (this.hp / this.maxHp), 6)
         .setDepth(depth + 3);
     }
 
     if (this.statusTag) {
-      this.statusTag.setPosition(this.posX, screenY - this.bodyHeight - 32).setDepth(depth + 3);
+      this.statusTag.setPosition(this.posX, screenY - this.targetDisplayHeight - 32).setDepth(depth + 3);
     }
   }
 

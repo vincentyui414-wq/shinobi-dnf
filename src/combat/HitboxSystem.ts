@@ -8,14 +8,12 @@ import {
 import { Actor25D, DamagePayload } from '../entities/Actor25D';
 
 export interface Hitbox3D {
-  x: number; // center X
-  y: number; // ground depth Y
+  x: number;
+  y: number;
   zMin: number;
   zMax: number;
   width: number;
   yTolerance?: number;
-  color?: number;
-  label?: string;
 }
 
 export interface Projectile3D {
@@ -64,10 +62,6 @@ export class HitboxSystem {
     this.callbacks = callbacks;
   }
 
-  /**
-   * Evaluates a 3D melee/AoE hitbox against a list of target actors.
-   * Enforces X overlap, Z overlap, and |box.y - target.posY| <= yTolerance (default 28px).
-   */
   resolveHitbox(
     attacker: Actor25D,
     targets: Actor25D[],
@@ -76,8 +70,6 @@ export class HitboxSystem {
     isPlayerAttack: boolean,
     alreadyHit?: Set<number>,
   ): number {
-    this.flashHitboxVisual(box);
-
     const yTol = box.yTolerance ?? DEPTH_HIT_TOLERANCE;
     const halfW = box.width / 2;
     let hits = 0;
@@ -86,14 +78,11 @@ export class HitboxSystem {
       if (!target.alive) continue;
       if (alreadyHit && alreadyHit.has(target.id)) continue;
 
-      // 1. Ground depth Y check (critical for 2.5D beat 'em up)
       if (Math.abs(box.y - target.posY) > yTol) continue;
 
-      // 2. X-axis overlap
       const targetHalfW = target.bodyWidth / 2;
       if (Math.abs(box.x - target.posX) > halfW + targetHalfW) continue;
 
-      // 3. Z-axis overlap
       const targetZMin = target.posZ;
       const targetZMax = target.posZ + target.bodyHeight;
       if (box.zMax < targetZMin || box.zMin > targetZMax) continue;
@@ -109,15 +98,16 @@ export class HitboxSystem {
 
         if (payload.isUltimate) {
           this.scene.cameras.main.shake(220, 0.015);
-        } else if (payload.isSkill || (payload.launchZ && payload.launchZ > 0)) {
+        } else if (payload.isSkill || res.isCrit || (payload.launchZ && payload.launchZ > 0)) {
           this.scene.cameras.main.shake(SCREEN_SHAKE_DURATION, SCREEN_SHAKE_INTENSITY);
         }
 
         this.spawnHitEffects(
           target.posX,
-          target.posY - target.posZ - target.bodyHeight * 0.55,
+          target.posY - target.posZ - target.targetDisplayHeight * 0.72,
           res.dealt,
-          payload.isUltimate ? '#facc15' : payload.isSkill ? '#38bdf8' : '#ffffff',
+          isPlayerAttack,
+          res.isCrit,
           res.brokeArmor,
         );
 
@@ -162,8 +152,12 @@ export class HitboxSystem {
 
     const sprite = this.scene.add
       .sprite(config.x, config.y - config.z, config.textureKey)
-      .setDepth(Math.round(config.y) + 1)
+      .setDepth(Math.round(config.y) + 2)
       .setFlipX(!!config.flipX);
+
+    if (config.textureKey === ASSET_KEYS.WIND_ORB) {
+      sprite.setBlendMode(Phaser.BlendModes.ADD);
+    }
 
     this.projectiles.push({
       id: nextProjId++,
@@ -175,8 +169,8 @@ export class HitboxSystem {
       posZ: config.z,
       vx: config.vx,
       width: config.width,
-      zMin: config.zMin ?? Math.max(0, config.z - 25),
-      zMax: config.zMax ?? config.z + 55,
+      zMin: config.zMin ?? Math.max(0, config.z - 35),
+      zMax: config.zMax ?? config.z + 65,
       yTolerance: config.yTolerance ?? DEPTH_HIT_TOLERANCE,
       damage: config.damage,
       knockbackX: config.knockbackX,
@@ -200,12 +194,33 @@ export class HitboxSystem {
       p.posX += p.vx * dt;
 
       p.sprite.setPosition(p.posX, p.posY - p.posZ);
-      p.sprite.setDepth(Math.round(p.posY) + 1);
+      p.sprite.setDepth(Math.round(p.posY) + 2);
       p.shadow.setPosition(p.posX, p.posY);
       p.shadow.setDepth(Math.round(p.posY) - 1);
 
       if (p.rotateSpeed) {
         p.sprite.rotation += p.rotateSpeed * dt;
+      }
+
+      // Chakra spiral trail for Wind Orb
+      if (p.sprite.texture.key === ASSET_KEYS.WIND_ORB && Math.random() < 0.55) {
+        const trail = this.scene.add
+          .circle(
+            p.posX - Math.sign(p.vx) * 20,
+            p.posY - p.posZ + (Math.random() - 0.5) * 24,
+            8 + Math.random() * 6,
+            0x38bdf8,
+            0.55,
+          )
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(Math.round(p.posY) + 1);
+        this.scene.tweens.add({
+          targets: trail,
+          alpha: 0,
+          scale: 0.2,
+          duration: 180,
+          onComplete: () => trail.destroy(),
+        });
       }
 
       const targets = p.owner === 'player' ? enemies : [player];
@@ -221,7 +236,6 @@ export class HitboxSystem {
         const targetZMax = target.posZ + target.bodyHeight;
         if (p.zMax < targetZMin || p.zMin > targetZMax) continue;
 
-        // Impact!
         if (p.explodeOnHit) {
           this.triggerExplosion(p, targets);
           shouldRemove = true;
@@ -242,9 +256,10 @@ export class HitboxSystem {
         if (res.dealt > 0) {
           this.spawnHitEffects(
             target.posX,
-            target.posY - target.posZ - target.bodyHeight * 0.5,
+            target.posY - target.posZ - target.targetDisplayHeight * 0.72,
             res.dealt,
-            p.owner === 'player' ? '#38bdf8' : '#f87171',
+            p.owner === 'player',
+            res.isCrit,
             res.brokeArmor,
           );
           if (p.owner === 'player') {
@@ -272,15 +287,16 @@ export class HitboxSystem {
   private triggerExplosion(p: Projectile3D, targets: Actor25D[]): void {
     const exp = p.explodeOnHit!;
     const ring = this.scene.add
-      .circle(p.posX, p.posY - p.posZ, 18, exp.color, 0.55)
-      .setStrokeStyle(4, 0xffffff, 0.9)
-      .setDepth(Math.round(p.posY) + 5);
+      .circle(p.posX, p.posY - p.posZ, 22, exp.color, 0.65)
+      .setStrokeStyle(5, 0xffffff, 0.95)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(Math.round(p.posY) + 6);
 
     this.scene.tweens.add({
       targets: ring,
-      scale: exp.radiusX / 18,
+      scale: exp.radiusX / 22,
       alpha: 0,
-      duration: 240,
+      duration: 260,
       ease: 'Cubic.easeOut',
       onComplete: () => ring.destroy(),
     });
@@ -299,15 +315,17 @@ export class HitboxSystem {
         hitstunMs: p.hitstunMs,
         hitstopMs: p.hitstopMs,
         isSkill: true,
+        critChance: 0.48,
         attackerX: p.posX,
       });
 
       if (res.dealt > 0) {
         this.spawnHitEffects(
           target.posX,
-          target.posY - target.posZ - target.bodyHeight * 0.5,
+          target.posY - target.posZ - target.targetDisplayHeight * 0.72,
           res.dealt,
-          '#22d3ee',
+          true,
+          res.isCrit,
           res.brokeArmor,
         );
         if (p.owner === 'player') {
@@ -317,84 +335,113 @@ export class HitboxSystem {
     }
   }
 
-  private flashHitboxVisual(box: Hitbox3D): void {
-    const height = Math.max(24, box.zMax - box.zMin);
-    const screenY = box.y - (box.zMin + box.zMax) / 2;
-    const rect = this.scene.add
-      .rectangle(box.x, screenY, box.width, height, box.color ?? 0x38bdf8, 0.24)
-      .setStrokeStyle(2, box.color ?? 0x7dd3fc, 0.8)
-      .setDepth(Math.round(box.y) + 4);
+  /**
+   * DNF-style dynamic floating damage numbers:
+   * - Yellow bold stroked text for normal player hits
+   * - Enlarged fiery red text + "CRITICAL!" badge for critical hits
+   * - Bright red-pink for damage received by player
+   */
+  spawnHitEffects(
+    x: number,
+    y: number,
+    damage: number,
+    isPlayerAttack: boolean,
+    isCrit = false,
+    brokeArmor = false,
+  ): void {
+    const jitterX = (Math.random() - 0.5) * 28;
+    const tx = x + jitterX;
 
-    this.scene.tweens.add({
-      targets: rect,
-      alpha: 0,
-      duration: 120,
-      onComplete: () => rect.destroy(),
-    });
-  }
+    if (isPlayerAttack && isCrit) {
+      const critBadge = this.scene.add
+        .text(tx, y - 34, 'CRITICAL!', {
+          fontFamily: 'Impact, Noto Sans TC, sans-serif',
+          fontSize: '18px',
+          fontStyle: 'bold italic',
+          color: '#fef08a',
+          stroke: '#991b1b',
+          strokeThickness: 5,
+        })
+        .setOrigin(0.5)
+        .setDepth(9002);
 
-  spawnHitEffects(x: number, y: number, damage: number, color: string, brokeArmor = false): void {
-    // Floating manga damage text
+      this.scene.tweens.add({
+        targets: critBadge,
+        y: y - 92,
+        alpha: 0,
+        scale: 1.25,
+        duration: 620,
+        ease: 'Cubic.easeOut',
+        onComplete: () => critBadge.destroy(),
+      });
+    }
+
+    const dmgColor = !isPlayerAttack ? '#f87171' : isCrit ? '#ef4444' : '#fde047';
+    const fontSize = isPlayerAttack && isCrit ? '40px' : '28px';
+
     const dmgText = this.scene.add
-      .text(x + (Math.random() - 0.5) * 20, y - 10, `${damage}`, {
+      .text(tx, y - 6, `${damage}`, {
         fontFamily: 'Impact, Noto Sans TC, sans-serif',
-        fontSize: damage >= 120 ? '30px' : '22px',
-        fontStyle: 'bold',
-        color,
+        fontSize,
+        fontStyle: 'bold italic',
+        color: dmgColor,
         stroke: '#090d16',
-        strokeThickness: 5,
+        strokeThickness: isCrit ? 7 : 5,
       })
       .setOrigin(0.5)
-      .setDepth(9000);
+      .setScale(isCrit ? 1.55 : 1.2)
+      .setDepth(9001);
 
     this.scene.tweens.add({
       targets: dmgText,
-      y: y - 58,
+      y: y - (isCrit ? 74 : 56),
+      scale: isCrit ? 1.05 : 0.95,
       alpha: 0,
-      scale: 1.25,
-      duration: 520,
+      duration: isCrit ? 640 : 520,
       ease: 'Cubic.easeOut',
       onComplete: () => dmgText.destroy(),
     });
 
     if (brokeArmor) {
       const breakTxt = this.scene.add
-        .text(x, y - 48, '霸體破除！', {
+        .text(x, y - 64, '💥 霸體破除！', {
           fontFamily: 'Noto Sans TC, sans-serif',
-          fontSize: '20px',
+          fontSize: '22px',
           fontStyle: 'bold',
-          color: '#fbbf24',
+          color: '#facc15',
           stroke: '#7c2d12',
-          strokeThickness: 5,
+          strokeThickness: 6,
         })
         .setOrigin(0.5)
-        .setDepth(9001);
+        .setDepth(9003);
 
       this.scene.tweens.add({
         targets: breakTxt,
-        y: y - 96,
+        y: y - 118,
         alpha: 0,
-        duration: 750,
+        duration: 780,
         ease: 'Cubic.easeOut',
         onComplete: () => breakTxt.destroy(),
       });
     }
 
-    // Impact sparks
-    for (let i = 0; i < 4; i++) {
+    // Impact sparks burst
+    const sparkCount = isCrit ? 8 : 5;
+    for (let i = 0; i < sparkCount; i++) {
       const spark = this.scene.add
-        .image(x, y, ASSET_KEYS.SPARK)
-        .setScale(0.7 + Math.random() * 0.5)
+        .image(x, y + 18, ASSET_KEYS.SPARK)
+        .setScale((isCrit ? 0.95 : 0.7) + Math.random() * 0.5)
+        .setBlendMode(Phaser.BlendModes.ADD)
         .setDepth(8999);
       const angle = Math.random() * Math.PI * 2;
-      const dist = 24 + Math.random() * 34;
+      const dist = (isCrit ? 40 : 26) + Math.random() * 44;
       this.scene.tweens.add({
         targets: spark,
         x: x + Math.cos(angle) * dist,
-        y: y + Math.sin(angle) * dist,
+        y: y + 18 + Math.sin(angle) * dist,
         alpha: 0,
         scale: 0.1,
-        duration: 190,
+        duration: 210,
         onComplete: () => spark.destroy(),
       });
     }

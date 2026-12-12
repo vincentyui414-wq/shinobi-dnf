@@ -5,8 +5,10 @@ import {
   EnemyType,
   HITSTOP_NORMAL_MS,
   HITSTOP_SKILL_MS,
+  WALKABLE_Y_MAX,
+  WALKABLE_Y_MIN,
 } from '../config/constants';
-import { Actor25D, DamagePayload } from './Actor25D';
+import { Actor25D, DamagePayload, PoseTextures } from './Actor25D';
 import { HitboxSystem } from '../combat/HitboxSystem';
 
 type EnemyState =
@@ -30,25 +32,26 @@ export class Enemy extends Actor25D {
   private stateTimerMs = 0;
   private attackCooldownMs = 800;
 
-  // Telegraph visual (for Boss Dash Slash warning strip)
   private telegraphRect?: Phaser.GameObjects.Rectangle;
   private bossDashDir: 1 | -1 = -1;
   private bossDashHit = false;
   private bossPatrolYDir = 1;
 
-  // Boss 15-hit stagger counter
   bossComboCounter = 0;
   private bossComboDecayMs = 0;
 
   constructor(scene: Phaser.Scene, x: number, y: number, type: EnemyType, hitboxSystem: HitboxSystem) {
     const config = Enemy.getConfig(type);
-    super(scene, x, y, config.textureKey, {
+    super(scene, x, y, config.poses, {
       label: config.label,
       maxHp: config.maxHp,
+      displayHeight: config.displayHeight,
+      defaultFacing: -1, // enemy_* and boss_* sprites face LEFT by default
       bodyWidth: config.bodyWidth,
-      bodyHeight: config.bodyHeight,
-      showOverheadHp: type !== 'boss', // Boss uses dedicated top HUD bar
+      bodyHeight: config.displayHeight,
+      showOverheadHp: type !== 'boss',
       labelColor: config.labelColor,
+      shadowScale: config.shadowScale,
     });
 
     this.enemyType = type;
@@ -56,60 +59,90 @@ export class Enemy extends Actor25D {
     this.hitboxSystem = hitboxSystem;
     this.facing = -1;
 
-    if (type === 'samurai') {
+    if (type === 'archer') {
+      this.sprite.setTint(0xd8b4fe);
+    } else if (type === 'samurai') {
       this.superArmor = true;
       this.sprite.setTint(0xfde68a);
       this.statusTag?.setText('[霸體]');
     } else if (type === 'boss') {
       this.state = 'BOSS_PATROL';
       this.stateTimerMs = 1300;
-      this.superArmor = true; // Boss has poise until 15-hit stagger or Skill 2 break
+      this.superArmor = true;
     }
   }
 
-  private static getConfig(type: EnemyType) {
+  private static getConfig(type: EnemyType): {
+    poses: PoseTextures;
+    label: string;
+    maxHp: number;
+    displayHeight: number;
+    bodyWidth: number;
+    labelColor: string;
+    shadowScale: number;
+  } {
+    const enemyPoses: PoseTextures = {
+      idle: ASSET_KEYS.ENEMY_IDLE,
+      run: ASSET_KEYS.ENEMY_RUN,
+      attack: ASSET_KEYS.ENEMY_ATTACK,
+      jump: ASSET_KEYS.ENEMY_JUMP,
+    };
+
+    const bossPoses: PoseTextures = {
+      idle: ASSET_KEYS.BOSS_IDLE,
+      run: ASSET_KEYS.BOSS_RUN,
+      attack: ASSET_KEYS.BOSS_ATTACK,
+      jump: ASSET_KEYS.BOSS_JUMP,
+    };
+
     switch (type) {
       case 'genin':
         return {
-          textureKey: ASSET_KEYS.ENEMY_GENIN_SHEET,
+          poses: enemyPoses,
           label: '叛忍下忍',
           maxHp: 260,
-          bodyWidth: 52,
-          bodyHeight: 86,
+          displayHeight: 148,
+          bodyWidth: 62,
           labelColor: '#fca5a5',
+          shadowScale: 1.0,
         };
       case 'archer':
         return {
-          textureKey: ASSET_KEYS.ENEMY_ARCHER_SHEET,
+          poses: enemyPoses,
           label: '暗部弓手',
           maxHp: 210,
-          bodyWidth: 50,
-          bodyHeight: 86,
+          displayHeight: 144,
+          bodyWidth: 58,
           labelColor: '#d8b4fe',
+          shadowScale: 0.95,
         };
       case 'samurai':
         return {
-          textureKey: ASSET_KEYS.ENEMY_SAMURAI_SHEET,
+          poses: enemyPoses,
           label: '重裝武士',
           maxHp: 620,
-          bodyWidth: 68,
-          bodyHeight: 108,
+          displayHeight: 170,
+          bodyWidth: 74,
           labelColor: '#fcd34d',
+          shadowScale: 1.2,
         };
       case 'boss':
         return {
-          textureKey: ASSET_KEYS.BOSS_JONIN_SHEET,
+          poses: bossPoses,
           label: '霧隱叛逃上忍．鬼燈',
           maxHp: 2500,
-          bodyWidth: 74,
-          bodyHeight: 120,
+          displayHeight: 190, // ~1.26x Player height (150px)
+          bodyWidth: 84,
           labelColor: '#67e8f9',
+          shadowScale: 1.38,
         };
     }
   }
 
   protected override onTintCleared(): void {
-    if (this.superArmor && this.enemyType === 'samurai') {
+    if (this.enemyType === 'archer' && this.state !== 'TELEGRAPH') {
+      this.sprite.setTint(0xd8b4fe);
+    } else if (this.superArmor && this.enemyType === 'samurai') {
       this.sprite.setTint(0xfde68a);
     } else if (this.state === 'TELEGRAPH') {
       this.sprite.setTint(0xef4444);
@@ -126,7 +159,7 @@ export class Enemy extends Actor25D {
     }
   }
 
-  override applyDamage(payload: DamagePayload): { dealt: number; brokeArmor: boolean; killed: boolean } {
+  override applyDamage(payload: DamagePayload) {
     const res = super.applyDamage(payload);
 
     if (res.dealt > 0 && this.enemyType === 'samurai' && !this.superArmor) {
@@ -157,9 +190,10 @@ export class Enemy extends Actor25D {
     this.vx = 0;
     this.vy = 0;
     this.sprite.setTint(0x94a3b8);
+    this.setPose('idle');
 
     const banner = this.scene.add
-      .text(this.posX, this.posY - this.posZ - 145, '⚡ 破防虛弱！傷害 1.5x (3s) ⚡', {
+      .text(this.posX, this.posY - this.posZ - this.targetDisplayHeight - 40, '⚡ 破防虛弱！傷害 1.5x (3s) ⚡', {
         fontFamily: 'Noto Sans TC, sans-serif',
         fontSize: '20px',
         fontStyle: 'bold',
@@ -192,9 +226,9 @@ export class Enemy extends Actor25D {
       return;
     }
 
-    // Standard enemies cannot act while hitstunned or juggled
     if (this.hitstunMs > 0 || this.isAirborne) {
       this.clearTelegraph();
+      this.setPose(this.isAirborne ? 'jump' : 'idle');
       return;
     }
 
@@ -211,38 +245,39 @@ export class Enemy extends Actor25D {
 
   private updateMeleeAI(deltaMs: number, player: Actor25D, dx: number, dy: number): void {
     const isSamurai = this.enemyType === 'samurai';
-    const moveSpeedX = isSamurai ? 95 : 115;
-    const moveSpeedY = isSamurai ? 75 : 90;
-    const attackRangeX = isSamurai ? 95 : 78;
+    const moveSpeedX = isSamurai ? 95 : 118;
+    const moveSpeedY = isSamurai ? 72 : 88;
+    const attackRangeX = isSamurai ? 102 : 84;
 
     if (this.state === 'TELEGRAPH') {
       this.vx = 0;
       this.vy = 0;
+      this.setPose('idle');
       this.stateTimerMs -= deltaMs;
-      // Red flash telegraph
       this.sprite.setTint(Math.floor(this.stateTimerMs / 80) % 2 === 0 ? 0xef4444 : 0xfca5a5);
       if (this.stateTimerMs <= 0) {
         this.sprite.clearTint();
         this.onTintCleared();
         this.state = 'ATTACK';
-        this.stateTimerMs = 220;
+        this.stateTimerMs = 260;
+        this.setPose('attack');
         this.hitboxSystem.resolveHitbox(
           this,
           [player],
           {
-            x: this.posX + this.facing * (isSamurai ? 68 : 54),
+            x: this.posX + this.facing * (isSamurai ? 74 : 58),
             y: this.posY,
             zMin: 0,
-            zMax: 105,
-            width: isSamurai ? 96 : 74,
+            zMax: 130,
+            width: isSamurai ? 105 : 82,
             yTolerance: DEPTH_HIT_TOLERANCE,
-            color: 0xef4444,
           },
           {
             damage: isSamurai ? 115 : 65,
             knockbackX: isSamurai ? 32 : 18,
             hitstunMs: 280,
             hitstopMs: HITSTOP_NORMAL_MS,
+            critChance: 0.1,
           },
           false,
         );
@@ -253,6 +288,7 @@ export class Enemy extends Actor25D {
     if (this.state === 'ATTACK') {
       this.vx = 0;
       this.vy = 0;
+      this.setPose('attack');
       this.stateTimerMs -= deltaMs;
       if (this.stateTimerMs <= 0) {
         this.state = 'APPROACH';
@@ -261,10 +297,9 @@ export class Enemy extends Actor25D {
       return;
     }
 
-    // Approach player
-    if (Math.abs(dx) <= attackRangeX && Math.abs(dy) <= 22 && this.attackCooldownMs <= 0) {
+    if (Math.abs(dx) <= attackRangeX && Math.abs(dy) <= 24 && this.attackCooldownMs <= 0) {
       this.state = 'TELEGRAPH';
-      this.stateTimerMs = 500; // 0.5s red flash telegraph per PRD
+      this.stateTimerMs = 500;
       this.vx = 0;
       this.vy = 0;
       return;
@@ -272,6 +307,7 @@ export class Enemy extends Actor25D {
 
     this.vx = Math.abs(dx) > attackRangeX - 10 ? Math.sign(dx) * moveSpeedX : 0;
     this.vy = Math.abs(dy) > 12 ? Math.sign(dy) * moveSpeedY : 0;
+    this.setPose(this.vx !== 0 || this.vy !== 0 ? 'run' : 'idle');
   }
 
   private updateArcherAI(deltaMs: number, player: Actor25D, dx: number, dy: number): void {
@@ -280,20 +316,23 @@ export class Enemy extends Actor25D {
     if (this.state === 'TELEGRAPH') {
       this.vx = 0;
       this.vy = 0;
+      this.setPose('idle');
       this.stateTimerMs -= deltaMs;
       this.sprite.setTint(Math.floor(this.stateTimerMs / 80) % 2 === 0 ? 0xc084fc : 0xffffff);
       if (this.stateTimerMs <= 0) {
         this.sprite.clearTint();
+        this.onTintCleared();
         this.state = 'ATTACK';
-        this.stateTimerMs = 240;
+        this.stateTimerMs = 260;
+        this.setPose('attack');
         this.hitboxSystem.spawnProjectile({
           owner: 'enemy',
           textureKey: ASSET_KEYS.SHURIKEN,
-          x: this.posX + this.facing * 36,
+          x: this.posX + this.facing * 42,
           y: this.posY,
-          z: 46,
+          z: 68,
           vx: this.facing * 480,
-          width: 34,
+          width: 36,
           yTolerance: DEPTH_HIT_TOLERANCE,
           damage: 60,
           knockbackX: 16,
@@ -309,6 +348,7 @@ export class Enemy extends Actor25D {
     if (this.state === 'ATTACK') {
       this.vx = 0;
       this.vy = 0;
+      this.setPose('attack');
       this.stateTimerMs -= deltaMs;
       if (this.stateTimerMs <= 0) {
         this.state = 'APPROACH';
@@ -319,7 +359,6 @@ export class Enemy extends Actor25D {
 
     const absDx = Math.abs(dx);
     if (absDx < desiredDist - 85) {
-      // Back away to maintain ~400px range
       this.vx = -Math.sign(dx) * 130;
     } else if (absDx > desiredDist + 75) {
       this.vx = Math.sign(dx) * 130;
@@ -327,7 +366,8 @@ export class Enemy extends Actor25D {
       this.vx = 0;
     }
 
-    this.vy = Math.abs(dy) > 14 ? Math.sign(dy) * 105 : 0;
+    this.vy = Math.abs(dy) > 14 ? Math.sign(dy) * 95 : 0;
+    this.setPose(this.vx !== 0 || this.vy !== 0 ? 'run' : 'idle');
 
     if (absDx >= 220 && absDx <= 540 && Math.abs(dy) <= 26 && this.attackCooldownMs <= 0) {
       this.state = 'TELEGRAPH';
@@ -345,9 +385,9 @@ export class Enemy extends Actor25D {
       }
     }
 
-    // 4. STAGGERED (破防虛弱 3s)
     if (this.state === 'BOSS_STAGGERED') {
       this.stateTimerMs -= deltaMs;
+      this.setPose(this.isAirborne ? 'jump' : 'idle');
       if (!this.isAirborne && this.hitstunMs <= 0) {
         this.vx = 0;
         this.vy = 0;
@@ -365,10 +405,10 @@ export class Enemy extends Actor25D {
     const dx = player.posX - this.posX;
     const dy = player.posY - this.posY;
 
-    // 2A. DASH_SLASH Charge (0.7s red warning strip)
     if (this.state === 'BOSS_DASH_CHARGE') {
       this.vx = 0;
       this.vy = 0;
+      this.setPose('idle');
       this.stateTimerMs -= deltaMs;
       if (this.telegraphRect) {
         this.telegraphRect.setAlpha(0.28 + Math.abs(Math.sin(this.stateTimerMs * 0.02)) * 0.32);
@@ -376,28 +416,28 @@ export class Enemy extends Actor25D {
       if (this.stateTimerMs <= 0) {
         this.clearTelegraph();
         this.state = 'BOSS_DASH_EXECUTE';
-        this.stateTimerMs = 280;
+        this.stateTimerMs = 290;
         this.bossDashHit = false;
         this.vx = this.bossDashDir * 1150;
+        this.setPose('attack');
       }
       return;
     }
 
-    // 2B. DASH_SLASH Execute
     if (this.state === 'BOSS_DASH_EXECUTE') {
       this.stateTimerMs -= deltaMs;
+      this.setPose('attack');
       if (!this.bossDashHit) {
         const hit = this.hitboxSystem.resolveHitbox(
           this,
           [player],
           {
-            x: this.posX + this.bossDashDir * 44,
+            x: this.posX + this.bossDashDir * 52,
             y: this.posY,
             zMin: 0,
-            zMax: 115,
-            width: 110,
-            yTolerance: 34,
-            color: 0xef4444,
+            zMax: 145,
+            width: 120,
+            yTolerance: 36,
           },
           {
             damage: 145,
@@ -419,25 +459,24 @@ export class Enemy extends Actor25D {
       return;
     }
 
-    // 3. WATER_DRAGON (水遁．大瀑布波 — HP < 50%)
     if (this.state === 'BOSS_WATER_CAST') {
       this.vx = 0;
       this.vy = 0;
+      this.setPose('attack');
       this.stateTimerMs -= deltaMs;
       this.sprite.setTint(Math.floor(this.stateTimerMs / 75) % 2 === 0 ? 0x06b6d4 : 0xe0f2fe);
       if (this.stateTimerMs <= 0) {
         this.sprite.clearTint();
         const dir: 1 | -1 = dx >= 0 ? 1 : -1;
         this.facing = dir;
-        // Water wave zMax = 76 so player jumping (z > 80) or dodging on Y-axis avoids it!
         this.hitboxSystem.spawnProjectile({
           owner: 'enemy',
           textureKey: ASSET_KEYS.WATER_WAVE,
-          x: this.posX + dir * 72,
+          x: this.posX + dir * 82,
           y: this.posY,
           z: 0,
           vx: dir * 520,
-          width: 136,
+          width: 148,
           zMin: 0,
           zMax: 76,
           yTolerance: 42,
@@ -456,7 +495,7 @@ export class Enemy extends Actor25D {
       return;
     }
 
-    // 1. IDLE / PATROL
+    // BOSS_PATROL
     this.facing = dx >= 0 ? 1 : -1;
     this.stateTimerMs -= deltaMs;
 
@@ -469,13 +508,15 @@ export class Enemy extends Actor25D {
       this.vx = 0;
     }
 
-    if (Math.abs(dy) > 20) {
-      this.vy = Math.sign(dy) * 110;
+    if (Math.abs(dy) > 18) {
+      this.vy = Math.sign(dy) * 95;
     } else {
-      this.vy = this.bossPatrolYDir * 55;
-      if (this.posY <= 460) this.bossPatrolYDir = 1;
-      if (this.posY >= 640) this.bossPatrolYDir = -1;
+      this.vy = this.bossPatrolYDir * 48;
+      if (this.posY <= WALKABLE_Y_MIN + 15) this.bossPatrolYDir = 1;
+      if (this.posY >= WALKABLE_Y_MAX - 15) this.bossPatrolYDir = -1;
     }
+
+    this.setPose(this.vx !== 0 || this.vy !== 0 ? 'run' : 'idle');
 
     if (this.stateTimerMs <= 0) {
       const belowHalfHp = this.hp <= this.maxHp * 0.5;
@@ -487,15 +528,15 @@ export class Enemy extends Actor25D {
         this.showBossShout('水遁．大瀑布波！(跳躍或上下走位閃避)');
       } else {
         this.state = 'BOSS_DASH_CHARGE';
-        this.stateTimerMs = 700; // 0.7s charge per PRD
+        this.stateTimerMs = 700;
         this.bossDashDir = dx >= 0 ? 1 : -1;
         this.facing = this.bossDashDir;
         this.showBossShout('居合突進！');
         this.telegraphRect = this.scene.add
           .rectangle(
-            this.posX + this.bossDashDir * 190,
+            this.posX + this.bossDashDir * 200,
             this.posY,
-            380,
+            400,
             42,
             0xef4444,
             0.35,
@@ -508,13 +549,13 @@ export class Enemy extends Actor25D {
 
   private showBossShout(text: string): void {
     const shout = this.scene.add
-      .text(this.posX, this.posY - this.posZ - 142, text, {
+      .text(this.posX, this.posY - this.posZ - this.targetDisplayHeight - 40, text, {
         fontFamily: 'Noto Sans TC, sans-serif',
-        fontSize: '17px',
+        fontSize: '18px',
         fontStyle: 'bold',
         color: '#67e8f9',
         stroke: '#090d16',
-        strokeThickness: 4,
+        strokeThickness: 5,
       })
       .setOrigin(0.5)
       .setDepth(9200);

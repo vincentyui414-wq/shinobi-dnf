@@ -32,7 +32,7 @@ export type PlayerAction =
   | 'ULTIMATE';
 
 export class Player extends Actor25D {
-  chakra = 50; // Start with 50 chakra so player can test skills immediately
+  chakra = 50;
   maxChakra = PLAYER_MAX_CHAKRA;
 
   action: PlayerAction = 'IDLE';
@@ -42,7 +42,6 @@ export class Player extends Actor25D {
   private attackBuffered = false;
   private airSlamPendingImpact = false;
 
-  // Skill cooldown remaining (ms)
   cooldowns: Record<SkillConfig['id'], number> = {
     skill1: 0,
     skill2: 0,
@@ -50,21 +49,34 @@ export class Player extends Actor25D {
     ultimate: 0,
   };
 
-  // Dash tracking for Skill 1
   private dashHitIds = new Set<number>();
   private dashSpeedX = 0;
 
   private readonly hitboxSystem: HitboxSystem;
 
   constructor(scene: Phaser.Scene, x: number, y: number, hitboxSystem: HitboxSystem) {
-    super(scene, x, y, ASSET_KEYS.PLAYER_SHEET, {
-      label: '疾風忍者',
-      maxHp: PLAYER_MAX_HP,
-      bodyWidth: 54,
-      bodyHeight: 92,
-      showOverheadHp: false,
-      labelColor: '#7dd3fc',
-    });
+    super(
+      scene,
+      x,
+      y,
+      {
+        idle: ASSET_KEYS.PLAYER_IDLE,
+        run: ASSET_KEYS.PLAYER_RUN,
+        attack: ASSET_KEYS.PLAYER_ATTACK,
+        jump: ASSET_KEYS.PLAYER_JUMP,
+      },
+      {
+        label: '疾風忍者',
+        maxHp: PLAYER_MAX_HP,
+        displayHeight: 150,
+        defaultFacing: 1, // player_* sprites face RIGHT by default
+        bodyWidth: 64,
+        bodyHeight: 145,
+        showOverheadHp: false,
+        labelColor: '#7dd3fc',
+        shadowScale: 1.0,
+      },
+    );
     this.hitboxSystem = hitboxSystem;
   }
 
@@ -78,7 +90,6 @@ export class Player extends Actor25D {
   }
 
   updatePlayer(deltaMs: number, moveX: number, moveY: number, enemies: Actor25D[]): void {
-    // Always tick skill cooldowns even during hitstop
     (Object.keys(this.cooldowns) as SkillConfig['id'][]).forEach((key) => {
       if (this.cooldowns[key] > 0) {
         this.cooldowns[key] = Math.max(0, this.cooldowns[key] - deltaMs);
@@ -99,15 +110,15 @@ export class Player extends Actor25D {
       this.action = 'IDLE';
       this.actionTimerMs = 0;
       this.attackBuffered = false;
+      this.setPose(this.isAirborne ? 'jump' : 'idle');
       return;
     }
 
-    // Active skill / attack timers
     if (this.actionTimerMs > 0) {
       this.actionTimerMs -= deltaMs;
 
       if (this.action === 'SKILL_1') {
-        // Dash forward and slice through enemies
+        this.setPose('attack');
         this.vx = this.dashSpeedX;
         this.vy = 0;
         this.spawnAfterimage(0x38bdf8);
@@ -115,12 +126,11 @@ export class Player extends Actor25D {
           this,
           enemies,
           {
-            x: this.posX + this.facing * 36,
+            x: this.posX + this.facing * 42,
             y: this.posY,
             zMin: 0,
-            zMax: 110,
-            width: 82,
-            color: 0x38bdf8,
+            zMax: 140,
+            width: 96,
           },
           {
             damage: 135,
@@ -147,14 +157,13 @@ export class Player extends Actor25D {
       return;
     }
 
-    // Air slam landing impact check
     if (this.airSlamPendingImpact && !this.isAirborne) {
       this.airSlamPendingImpact = false;
       this.triggerAirSlamShockwave(enemies);
       return;
     }
 
-    // Free movement (ground or air control)
+    // Free movement
     const mag = Math.hypot(moveX, moveY);
     if (mag > 0.08) {
       const nx = moveX / Math.max(1, mag);
@@ -165,10 +174,12 @@ export class Player extends Actor25D {
         this.facing = nx >= 0 ? 1 : -1;
       }
       this.action = 'MOVE';
+      this.setPose(this.isAirborne ? 'jump' : 'run');
     } else {
       this.vx = 0;
       this.vy = 0;
       this.action = 'IDLE';
+      this.setPose(this.isAirborne ? 'jump' : 'idle');
     }
   }
 
@@ -180,18 +191,17 @@ export class Player extends Actor25D {
     this.posZ = 2;
     this.action = 'IDLE';
     this.actionTimerMs = 0;
+    this.setPose('jump');
   }
 
   requestAttack(enemies: Actor25D[]): void {
     if (!this.alive || this.hitstunMs > 0) return;
 
-    // Midair -> Air Slam (空中下劈)
     if (this.isAirborne && this.action !== 'AIR_SLAM') {
       this.performAirSlam(enemies);
       return;
     }
 
-    // Buffer next combo step if currently swinging
     if (this.action === 'ATTACK_1' || this.action === 'ATTACK_2') {
       this.attackBuffered = true;
       return;
@@ -207,23 +217,24 @@ export class Player extends Actor25D {
     this.comboResetTimerMs = 680;
     this.vx = this.facing * 55;
     this.vy = 0;
+    this.setPose('attack');
 
     if (this.comboStep === 1) {
       this.action = 'ATTACK_1';
       this.actionTimerMs = 200;
+      this.spawnSlashArc('blue', 1.0, -10);
       this.hitboxSystem.resolveHitbox(
         this,
         enemies,
         {
-          x: this.posX + this.facing * 58,
+          x: this.posX + this.facing * 68,
           y: this.posY,
           zMin: 0,
-          zMax: 110,
-          width: 82,
-          color: 0xe2e8f0,
+          zMax: 140,
+          width: 96,
         },
         {
-          damage: 55,
+          damage: 58,
           knockbackX: HITSTUN_KNOCKBACK_X,
           hitstunMs: 320,
           hitstopMs: HITSTOP_NORMAL_MS,
@@ -233,19 +244,19 @@ export class Player extends Actor25D {
     } else if (this.comboStep === 2) {
       this.action = 'ATTACK_2';
       this.actionTimerMs = 220;
+      this.spawnSlashArc('blue', 1.15, 16);
       this.hitboxSystem.resolveHitbox(
         this,
         enemies,
         {
-          x: this.posX + this.facing * 64,
+          x: this.posX + this.facing * 74,
           y: this.posY,
           zMin: 0,
-          zMax: 120,
-          width: 92,
-          color: 0xbae6fd,
+          zMax: 150,
+          width: 108,
         },
         {
-          damage: 68,
+          damage: 72,
           knockbackX: HITSTUN_KNOCKBACK_X,
           hitstunMs: 350,
           hitstopMs: HITSTOP_NORMAL_MS,
@@ -253,27 +264,27 @@ export class Player extends Actor25D {
         true,
       );
     } else {
-      // 3rd hit: finisher with slight knockup
       this.action = 'ATTACK_3';
       this.actionTimerMs = 300;
-      this.vx = this.facing * 110;
+      this.vx = this.facing * 115;
+      this.spawnSlashArc('gold', 1.4, -6);
       this.hitboxSystem.resolveHitbox(
         this,
         enemies,
         {
-          x: this.posX + this.facing * 72,
+          x: this.posX + this.facing * 84,
           y: this.posY,
           zMin: 0,
-          zMax: 130,
-          width: 108,
-          color: 0xfbbf24,
+          zMax: 160,
+          width: 124,
         },
         {
-          damage: 95,
+          damage: 105,
           knockbackX: 28,
           launchZ: 310,
           hitstunMs: 440,
           hitstopMs: HITSTOP_NORMAL_MS + 15,
+          critChance: 0.45,
         },
         true,
       );
@@ -282,24 +293,24 @@ export class Player extends Actor25D {
 
   private performAirSlam(enemies: Actor25D[]): void {
     this.action = 'AIR_SLAM';
+    this.setPose('attack');
     this.vz = -720;
     this.vx = this.facing * 120;
     this.airSlamPendingImpact = true;
+    this.spawnSlashArc('blue', 1.25, 38);
 
-    // Immediate midair slash hitbox
     this.hitboxSystem.resolveHitbox(
       this,
       enemies,
       {
-        x: this.posX + this.facing * 45,
+        x: this.posX + this.facing * 52,
         y: this.posY,
         zMin: Math.max(0, this.posZ - 40),
-        zMax: this.posZ + 90,
-        width: 96,
-        color: 0x38bdf8,
+        zMax: this.posZ + 120,
+        width: 110,
       },
       {
-        damage: 85,
+        damage: 88,
         knockbackX: 20,
         hitstunMs: 360,
         hitstopMs: HITSTOP_NORMAL_MS,
@@ -311,7 +322,23 @@ export class Player extends Actor25D {
   private triggerAirSlamShockwave(enemies: Actor25D[]): void {
     this.action = 'IDLE';
     this.vx = 0;
-    this.actionTimerMs = 140;
+    this.actionTimerMs = 150;
+    this.setPose('attack');
+
+    // Ground shockwave ring
+    const ring = this.scene.add
+      .ellipse(this.posX + this.facing * 24, this.posY, 40, 14, 0x38bdf8, 0.45)
+      .setStrokeStyle(3, 0xe0f2fe, 0.95)
+      .setDepth(Math.round(this.posY) + 2);
+    this.scene.tweens.add({
+      targets: ring,
+      scaleX: 4.2,
+      scaleY: 3.2,
+      alpha: 0,
+      duration: 240,
+      onComplete: () => ring.destroy(),
+    });
+
     this.hitboxSystem.resolveHitbox(
       this,
       enemies,
@@ -319,13 +346,12 @@ export class Player extends Actor25D {
         x: this.posX + this.facing * 35,
         y: this.posY,
         zMin: 0,
-        zMax: 90,
-        width: 150,
-        yTolerance: 42,
-        color: 0x38bdf8,
+        zMax: 110,
+        width: 165,
+        yTolerance: 44,
       },
       {
-        damage: 105,
+        damage: 110,
         knockbackX: 25,
         launchZ: 240,
         hitstunMs: 420,
@@ -337,7 +363,7 @@ export class Player extends Actor25D {
   }
 
   /**
-   * Skill 1: 瞬身雷光斬 — Dash 250px forward, hitting enemies along the path.
+   * Skill 1: 瞬身雷光斬 — Dash 250px forward with glowing crescent blade arc & blue afterimages.
    */
   requestSkill1(): boolean {
     if (!this.canUseSkill('skill1')) return false;
@@ -346,12 +372,17 @@ export class Player extends Actor25D {
     this.cooldowns.skill1 = cfg.cooldownMs;
 
     this.action = 'SKILL_1';
-    const dashDurationMs = 200; // 250px / 0.2s = 1250 px/s
+    this.setPose('attack');
+    const dashDurationMs = 200;
     this.actionTimerMs = dashDurationMs;
     this.dashSpeedX = this.facing * (250 / (dashDurationMs / 1000));
     this.dashHitIds.clear();
     this.invincibleMs = Math.max(this.invincibleMs, 220);
 
+    this.spawnSlashArc('blue', 1.65, 0);
+    this.scene.time.delayedCall(90, () => {
+      if (this.alive) this.spawnSlashArc('gold', 1.45, -8);
+    });
     this.showSkillCallout(cfg.name, '#38bdf8');
     return true;
   }
@@ -369,30 +400,31 @@ export class Player extends Actor25D {
     this.actionTimerMs = 300;
     this.vx = this.facing * 60;
     this.vy = 0;
-    // Small rising hop for anime style
+    this.setPose('jump');
+
     if (!this.isAirborne) {
-      this.vz = 320;
+      this.vz = 340;
       this.posZ = 4;
     }
 
+    this.spawnSlashArc('gold', 1.5, -55);
     this.showSkillCallout(cfg.name, '#fb923c');
 
     this.hitboxSystem.resolveHitbox(
       this,
       enemies,
       {
-        x: this.posX + this.facing * 56,
+        x: this.posX + this.facing * 64,
         y: this.posY,
         zMin: 0,
-        zMax: 160,
-        width: 118,
-        yTolerance: 36,
-        color: 0xf97316,
+        zMax: 185,
+        width: 130,
+        yTolerance: 40,
       },
       {
-        damage: 145,
+        damage: 150,
         knockbackX: 20,
-        launchZ: LAUNCH_VELOCITY_Z, // Reaches z = 220!
+        launchZ: LAUNCH_VELOCITY_Z,
         hitstunMs: 550,
         hitstopMs: HITSTOP_SKILL_MS,
         breaksSuperArmor: true,
@@ -404,7 +436,7 @@ export class Player extends Actor25D {
   }
 
   /**
-   * Skill 3: 螺旋風壓彈 — High-speed chakra wind sphere with AoE explosion knockback.
+   * Skill 3: 螺旋風壓彈 — Spinning blue-white Rasengan chakra energy sphere.
    */
   requestSkill3(): boolean {
     if (!this.canUseSkill('skill3')) return false;
@@ -416,37 +448,38 @@ export class Player extends Actor25D {
     this.actionTimerMs = 260;
     this.vx = 0;
     this.vy = 0;
+    this.setPose('attack');
 
     this.showSkillCallout(cfg.name, '#22d3ee');
 
     this.hitboxSystem.spawnProjectile({
       owner: 'player',
       textureKey: ASSET_KEYS.WIND_ORB,
-      x: this.posX + this.facing * 54,
+      x: this.posX + this.facing * 64,
       y: this.posY,
-      z: this.posZ + 44,
-      vx: this.facing * 680,
-      width: 56,
+      z: this.posZ + 68,
+      vx: this.facing * 690,
+      width: 68,
       yTolerance: DEPTH_HIT_TOLERANCE + 8,
-      damage: 165,
+      damage: 175,
       knockbackX: 55,
       launchZ: 220,
       hitstunMs: 460,
       hitstopMs: HITSTOP_SKILL_MS,
       ttlMs: 1400,
-      rotateSpeed: 12,
+      rotateSpeed: 18,
       explodeOnHit: {
-        radiusX: 115,
-        yTolerance: 56,
-        color: 0x22d3ee,
+        radiusX: 125,
+        yTolerance: 60,
+        color: 0x38bdf8,
       },
     });
     return true;
   }
 
   /**
-   * Ultimate: 靈脈奧義．千鳥雷鳴破 — Costs 100 Chakra, brief invincibility,
-   * massive lightning array ahead with 150ms big hitstop and screen shake.
+   * Ultimate: 靈脈奧義．千鳥雷鳴破 — Screen flash white + jagged lightning pillars
+   * striking enemies & battlefield ahead with 150ms big hitstop!
    */
   requestUltimate(enemies: Actor25D[]): boolean {
     if (!this.canUseSkill('ultimate')) return false;
@@ -455,48 +488,53 @@ export class Player extends Actor25D {
     this.cooldowns.ultimate = cfg.cooldownMs;
 
     this.action = 'ULTIMATE';
-    this.actionTimerMs = 680;
+    this.actionTimerMs = 720;
     this.vx = 0;
     this.vy = 0;
-    this.invincibleMs = 1150;
+    this.invincibleMs = 1200;
+    this.setPose('attack');
 
+    // Dramatic screen white flash
+    this.scene.cameras.main.flash(220, 224, 242, 254, true);
     this.showUltimateCutIn(cfg.name);
 
-    // Spawn 5 lightning pillars across the battlefield ahead
-    const pillarOffsets = [90, 180, 270, 360, 450];
-    pillarOffsets.forEach((offset, idx) => {
-      const bx = this.posX + this.facing * offset;
-      const by = this.posY + (idx % 2 === 0 ? -25 : 25);
+    // Strike active enemies first, plus sweeping lightning pillars ahead
+    const targetPoints: Array<{ x: number; y: number }> = [];
+    const aliveEnemies = enemies.filter((e) => e.alive);
+    aliveEnemies.slice(0, 3).forEach((e) => targetPoints.push({ x: e.posX, y: e.posY }));
 
-      this.scene.time.delayedCall(idx * 75, () => {
+    const fallbackOffsets = [110, 210, 310, 410, 510];
+    for (const offset of fallbackOffsets) {
+      if (targetPoints.length >= 6) break;
+      targetPoints.push({
+        x: this.posX + this.facing * offset,
+        y: this.posY + (targetPoints.length % 2 === 0 ? -18 : 18),
+      });
+    }
+
+    targetPoints.forEach((pt, idx) => {
+      this.scene.time.delayedCall(idx * 70, () => {
         if (!this.alive) return;
-        const bolt = this.scene.add
-          .image(bx, by, ASSET_KEYS.LIGHTNING_BOLT)
-          .setOrigin(0.5, 1)
-          .setDepth(Math.round(by) + 10);
 
-        this.scene.tweens.add({
-          targets: bolt,
-          alpha: 0,
-          scaleX: 1.5,
-          duration: 320,
-          onComplete: () => bolt.destroy(),
-        });
+        // Jagged zigzag lightning pillar + ground flash
+        this.spawnJaggedLightning(pt.x, pt.y);
+        if (idx % 2 === 0) {
+          this.scene.cameras.main.flash(90, 200, 235, 255, false);
+        }
 
         this.hitboxSystem.resolveHitbox(
           this,
           enemies,
           {
-            x: bx,
-            y: this.posY,
+            x: pt.x,
+            y: pt.y,
             zMin: 0,
-            zMax: 340,
-            width: 115,
+            zMax: 360,
+            width: 130,
             yTolerance: 95,
-            color: 0xfacc15,
           },
           {
-            damage: 140,
+            damage: 145,
             knockbackX: 35,
             launchZ: 340,
             hitstunMs: 650,
@@ -504,6 +542,7 @@ export class Player extends Actor25D {
             breaksSuperArmor: true,
             isSkill: true,
             isUltimate: true,
+            critChance: 0.75,
           },
           true,
         );
@@ -519,11 +558,97 @@ export class Player extends Actor25D {
     }
   }
 
+  /**
+   * Spawns a glowing crescent chakra blade slash arc in front of the player.
+   */
+  private spawnSlashArc(style: 'blue' | 'gold', scale: number, angleDeg: number): void {
+    const key = style === 'gold' ? ASSET_KEYS.SLASH_GOLD : ASSET_KEYS.SLASH_BLUE;
+    const slashX = this.posX + this.facing * 52;
+    const slashY = this.posY - this.posZ - this.targetDisplayHeight * 0.52;
+
+    const arc = this.scene.add
+      .image(slashX, slashY, key)
+      .setOrigin(0.35, 0.5)
+      .setFlipX(this.facing === -1)
+      .setAngle(this.facing === 1 ? angleDeg : -angleDeg)
+      .setScale(scale * 0.72)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(Math.round(this.posY) + 8);
+
+    this.scene.tweens.add({
+      targets: arc,
+      x: slashX + this.facing * 36,
+      scaleX: scale * 1.18,
+      scaleY: scale * 1.12,
+      alpha: 0,
+      duration: 185,
+      ease: 'Cubic.easeOut',
+      onComplete: () => arc.destroy(),
+    });
+  }
+
+  /**
+   * Draws a multi-layer jagged zigzag lightning pillar (千鳥雷鳴破).
+   */
+  private spawnJaggedLightning(x: number, groundY: number): void {
+    const g = this.scene.add.graphics().setDepth(Math.round(groundY) + 12);
+    g.setBlendMode(Phaser.BlendModes.ADD);
+
+    const topY = groundY - 560;
+    const segments = 12;
+    const points: Array<{ x: number; y: number }> = [{ x: x + (Math.random() - 0.5) * 30, y: topY }];
+    for (let i = 1; i < segments; i++) {
+      const t = i / segments;
+      const py = topY + (groundY - topY) * t;
+      const px = x + (Math.random() - 0.5) * 52;
+      points.push({ x: px, y: py });
+    }
+    points.push({ x, y: groundY });
+
+    // Outer cyan glow pillar
+    g.lineStyle(22, 0x0284c7, 0.45);
+    g.strokePoints(points);
+    // Mid electric blue bolt
+    g.lineStyle(11, 0x38bdf8, 0.85);
+    g.strokePoints(points);
+    // Core blinding white bolt
+    g.lineStyle(4.5, 0xffffff, 1);
+    g.strokePoints(points);
+
+    // Secondary crackling branch
+    const branchStart = points[Math.floor(segments * 0.45)];
+    g.lineStyle(4, 0x7dd3fc, 0.85);
+    g.beginPath();
+    g.moveTo(branchStart.x, branchStart.y);
+    g.lineTo(branchStart.x + (Math.random() > 0.5 ? 48 : -48), branchStart.y + 65);
+    g.lineTo(branchStart.x + (Math.random() > 0.5 ? 72 : -72), branchStart.y + 130);
+    g.strokePath();
+
+    // Ground impact burst ring
+    const burst = this.scene.add
+      .ellipse(x, groundY, 120, 36, 0x38bdf8, 0.65)
+      .setStrokeStyle(3, 0xffffff, 0.95)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(Math.round(groundY) + 11);
+
+    this.scene.tweens.add({
+      targets: [g, burst],
+      alpha: 0,
+      duration: 320,
+      ease: 'Cubic.easeOut',
+      onComplete: () => {
+        g.destroy();
+        burst.destroy();
+      },
+    });
+  }
+
   private spawnAfterimage(tint: number): void {
     const ghost = this.scene.add
-      .sprite(this.posX, this.posY - this.posZ, ASSET_KEYS.PLAYER_SHEET)
+      .sprite(this.posX, this.posY - this.posZ, this.poses[this.currentPose])
       .setOrigin(0.5, 1)
-      .setFlipX(this.facing === -1)
+      .setScale(this.sprite.scaleX, this.sprite.scaleY)
+      .setFlipX(this.facing !== this.defaultFacing)
       .setTintFill(tint)
       .setAlpha(0.45)
       .setDepth(Math.round(this.posY) - 2);
@@ -538,20 +663,20 @@ export class Player extends Actor25D {
 
   private showSkillCallout(text: string, color: string): void {
     const label = this.scene.add
-      .text(this.posX, this.posY - this.posZ - 118, text, {
+      .text(this.posX, this.posY - this.posZ - this.targetDisplayHeight - 36, text, {
         fontFamily: 'Noto Sans TC, sans-serif',
-        fontSize: '18px',
+        fontSize: '20px',
         fontStyle: 'bold',
         color,
         stroke: '#090d16',
-        strokeThickness: 4,
+        strokeThickness: 5,
       })
       .setOrigin(0.5)
       .setDepth(9200);
 
     this.scene.tweens.add({
       targets: label,
-      y: label.y - 34,
+      y: label.y - 36,
       alpha: 0,
       duration: 620,
       ease: 'Cubic.easeOut',
@@ -562,23 +687,23 @@ export class Player extends Actor25D {
   private showUltimateCutIn(title: string): void {
     const cam = this.scene.cameras.main;
     const banner = this.scene.add
-      .rectangle(cam.width / 2, cam.height * 0.32, cam.width, 86, 0x090d16, 0.82)
+      .rectangle(cam.width / 2, cam.height * 0.32, cam.width, 92, 0x090d16, 0.85)
       .setScrollFactor(0)
       .setDepth(9800);
     const borderTop = this.scene.add
-      .rectangle(cam.width / 2, cam.height * 0.32 - 43, cam.width, 4, 0xfacc15, 1)
+      .rectangle(cam.width / 2, cam.height * 0.32 - 46, cam.width, 4, 0xfacc15, 1)
       .setScrollFactor(0)
       .setDepth(9801);
     const borderBot = this.scene.add
-      .rectangle(cam.width / 2, cam.height * 0.32 + 43, cam.width, 4, 0x38bdf8, 1)
+      .rectangle(cam.width / 2, cam.height * 0.32 + 46, cam.width, 4, 0x38bdf8, 1)
       .setScrollFactor(0)
       .setDepth(9801);
 
     const txt = this.scene.add
       .text(cam.width / 2, cam.height * 0.32, `⚡ ${title} ⚡`, {
         fontFamily: 'Noto Sans TC, sans-serif',
-        fontSize: '36px',
-        fontStyle: 'bold',
+        fontSize: '38px',
+        fontStyle: 'bold italic',
         color: '#fef08a',
         stroke: '#1d4ed8',
         strokeThickness: 7,
