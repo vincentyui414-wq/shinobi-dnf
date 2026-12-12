@@ -70,15 +70,14 @@ export class GameHUD {
     frame.strokePath();
 
     const portrait = scene.add
-      .image(60, 74, ASSET_KEYS.PLAYER_IDLE)
-      .setOrigin(0.5, 0.35)
-      .setScale(0.145)
+      .image(59, 58, ASSET_KEYS.PLAYER_IDLE)
+      .setOrigin(0.5, 0.5)
+      .setCrop(25, 0, 360, 410)
+      .setScale(0.155)
       .setScrollFactor(0)
       .setDepth(9999);
-    const maskG = scene.make.graphics({ x: 0, y: 0 });
-    maskG.fillStyle(0xffffff);
-    maskG.fillRect(28, 26, 62, 64);
-    portrait.setMask(maskG.createGeometryMask());
+    // Re-center cropped upper-body head inside portrait frame
+    portrait.setPosition(59, 98);
 
     // Metallic HP Bar Track
     scene.add
