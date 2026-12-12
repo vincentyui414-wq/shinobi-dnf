@@ -1,0 +1,19 @@
+{
+  "name": "shinobi-dnf",
+  "version": "1.0.0",
+  "private": true,
+  "description": "《忍界靈脈傳（Project: Shinobi DNF）》— 手機橫向 2.5D 街機清關動作遊戲",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "phaser": "^3.88.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11"
+  }
+}

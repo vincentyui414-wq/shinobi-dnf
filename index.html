@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#0b111a" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='30' fill='%231d4ed8' stroke='%23f97316' stroke-width='4'/><text x='32' y='43' font-size='32' text-anchor='middle' fill='white' font-family='sans-serif'>忍</text></svg>"
+    />
+    <title>忍界靈脈傳 — Project: Shinobi DNF</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        -webkit-tap-highlight-color: transparent;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0b111a;
+        touch-action: none;
+        font-family: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+      }
+
+      #game-container {
+        width: 100vw;
+        height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at center, #132234 0%, #090e16 100%);
+      }
+
+      #game-container canvas {
+        display: block;
+        touch-action: none;
+      }
+
+      /* 直屏旋轉提示遮罩 */
+      #rotate-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        background: rgba(8, 12, 20, 0.96);
+        color: #f8fafc;
+        text-align: center;
+        padding: 32px;
+      }
+
+      .rotate-icon {
+        width: 76px;
+        height: 120px;
+        border: 4px solid #38bdf8;
+        border-radius: 14px;
+        position: relative;
+        box-shadow: 0 0 24px rgba(56, 189, 248, 0.45);
+        animation: rotatePhone 2s ease-in-out infinite;
+      }
+
+      .rotate-icon::after {
+        content: '';
+        position: absolute;
+        bottom: 8px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 18px;
+        height: 4px;
+        border-radius: 2px;
+        background: #38bdf8;
+      }
+
+      @keyframes rotatePhone {
+        0%,
+        20% {
+          transform: rotate(0deg);
+        }
+        50%,
+        80% {
+          transform: rotate(-90deg);
+        }
+        100% {
+          transform: rotate(0deg);
+        }
+      }
+
+      #rotate-overlay h1 {
+        font-size: 24px;
+        letter-spacing: 2px;
+        color: #fbbf24;
+      }
+
+      #rotate-overlay p {
+        font-size: 15px;
+        color: #cbd5e1;
+        line-height: 1.6;
+        max-width: 320px;
+      }
+
+      @media screen and (orientation: portrait) {
+        #rotate-overlay {
+          display: flex;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="game-container"></div>
+    <div id="rotate-overlay" aria-live="polite">
+      <div class="rotate-icon"></div>
+      <h1>請將手機橫放</h1>
+      <p>《忍界靈脈傳》為橫向 2.5D 動作遊戲，請旋轉您的裝置至橫向螢幕（Landscape）以開始戰鬥。</p>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

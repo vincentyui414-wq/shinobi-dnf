@@ -1,0 +1,10 @@
+{
+  "name": "忍界靈脈傳 Project: Shinobi DNF",
+  "short_name": "Shinobi DNF",
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0b111a",
+  "theme_color": "#0b111a",
+  "description": "手機橫向 2.5D 街機清關動作遊戲"
+}
